@@ -15,6 +15,8 @@ import '../../widgets/transaction_detail_sheet.dart';
 import '../../widgets/transaction_tile.dart';
 import '../calendar/calendar_screen.dart';
 import '../goals/goals_screen.dart';
+import '../recurring/recurring_expenses_screen.dart';
+import '../savings/savings_screen.dart';
 import '../transactions/transaction_form_screen.dart';
 
 class DashboardScreen extends StatelessWidget {
@@ -179,6 +181,194 @@ class DashboardScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: Gap.lg),
+
+            // Kartu Ringkasan Rekening Tabungan & Pengeluaran Rutin Bulanan
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Gap.page),
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    InkWell(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const SavingsScreen()),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Gap.lg,
+                          vertical: Gap.md + 2,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: cs.primaryContainer,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.md),
+                              ),
+                              child: Icon(
+                                Icons.savings_outlined,
+                                color: cs.onPrimaryContainer,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: Gap.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Rekening Tabungan',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    app.savingsAccounts.isEmpty
+                                        ? 'Terpisah dari saldo utama · Buat rekening'
+                                        : '${app.savingsAccounts.length} rekening · Terpisah dari saldo utama',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: fc.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: Gap.sm),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  Rupiah.format(app.totalSavingsBalance),
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: cs.primary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  'Kelola →',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: fc.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Divider(color: fc.line, indent: 68),
+                    InkWell(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const RecurringExpensesScreen()),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Gap.lg,
+                          vertical: Gap.md + 2,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: fc.expenseContainer,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.md),
+                              ),
+                              child: Icon(
+                                Icons.event_repeat_rounded,
+                                color: fc.expense,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: Gap.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Pengeluaran Rutin Bulanan',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    app.recurringExpenses.isEmpty
+                                        ? 'Atur tagihan tetap (kos, listrik, WiFi)'
+                                        : app.unpaidRecurringCount == 0
+                                            ? 'Semua tagihan bulan ini sudah lunas'
+                                            : '${app.unpaidRecurringCount} tagihan belum dibayar bulan ini',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: app.unpaidRecurringCount > 0
+                                          ? fc.expense
+                                          : fc.muted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: Gap.sm),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  Rupiah.format(app.unpaidRecurringCount > 0
+                                      ? app.unpaidMonthlyRecurring
+                                      : app.totalMonthlyRecurring),
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: app.unpaidRecurringCount > 0
+                                        ? fc.expense
+                                        : cs.onSurface,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  app.unpaidRecurringCount > 0
+                                      ? 'Sisa →'
+                                      : 'Atur →',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: fc.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: Gap.md),
 
             // Ringkasan Hari Ini & Bulan Ini (struktur tabel bersih tanpa kartu bertumpuk)
             Padding(

@@ -6,7 +6,7 @@ import '../models/category.dart';
 /// Pengelola koneksi SQLite.
 class AppDatabase {
   static const fileName = 'moneydaily.db';
-  static const schemaVersion = 1;
+  static const schemaVersion = 2;
 
   final DatabaseFactory _factory;
   final String? _overridePath;
@@ -32,6 +32,11 @@ class AppDatabase {
         onCreate: (db, version) async {
           await createSchema(db);
           await seedDefaults(db);
+        },
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            await createSavingsSchema(db);
+          }
         },
       ),
     );
@@ -76,6 +81,49 @@ class AppDatabase {
       CREATE TABLE settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      )
+    ''');
+    await createSavingsSchema(db);
+  }
+
+  static Future<void> createSavingsSchema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS savings_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        bank_or_place TEXT NOT NULL DEFAULT '',
+        target_amount INTEGER NOT NULL DEFAULT 0,
+        icon TEXT NOT NULL DEFAULT 'savings',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS savings_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES savings_accounts(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('deposit','withdraw')),
+        amount INTEGER NOT NULL CHECK (amount > 0),
+        occurred_at INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_savings_entries_acc ON savings_entries(account_id, occurred_at)');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS recurring_expenses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        amount INTEGER NOT NULL CHECK (amount > 0),
+        category_id INTEGER NOT NULL REFERENCES categories(id),
+        due_day INTEGER NOT NULL DEFAULT 1 CHECK (due_day BETWEEN 1 AND 31),
+        method TEXT NOT NULL DEFAULT 'Transfer Bank',
+        note TEXT NOT NULL DEFAULT '',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        last_paid_month TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       )
     ''');
   }

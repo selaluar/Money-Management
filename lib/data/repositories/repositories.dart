@@ -2,6 +2,8 @@ import 'package:sqflite/sqflite.dart';
 
 import '../db/app_database.dart';
 import '../models/category.dart';
+import '../models/recurring_expense.dart';
+import '../models/savings.dart';
 import '../models/transaction.dart';
 
 /// Filter untuk kueri transaksi.
@@ -201,6 +203,8 @@ class CategoryRepository {
       final moved = await txn.update(
           'transactions', {'category_id': fallbackId},
           where: 'category_id = ?', whereArgs: [c.id]);
+      await txn.update('recurring_expenses', {'category_id': fallbackId},
+          where: 'category_id = ?', whereArgs: [c.id]);
       await txn.delete('budgets', where: 'category_id = ?', whereArgs: [c.id]);
       await txn.delete('categories', where: 'id = ?', whereArgs: [c.id]);
       return moved;
@@ -312,5 +316,247 @@ class SettingsRepository {
         }
       }
     });
+  }
+}
+
+class SavingsRepository {
+  final AppDatabase _app;
+  SavingsRepository(this._app);
+
+  Future<List<SavingsAccountModel>> allAccounts() async {
+    final db = await _app.db;
+    final rows = await db.rawQuery('''
+      SELECT a.*,
+        COALESCE(SUM(CASE WHEN e.kind = 'deposit' THEN e.amount
+                          WHEN e.kind = 'withdraw' THEN -e.amount
+                          ELSE 0 END), 0) AS balance,
+        COUNT(e.id) AS entry_count
+      FROM savings_accounts a
+      LEFT JOIN savings_entries e ON e.account_id = a.id
+      GROUP BY a.id
+      ORDER BY a.created_at ASC, a.id ASC
+    ''');
+    return rows.map(SavingsAccountModel.fromMap).toList();
+  }
+
+  Future<int> insertAccount({
+    required String name,
+    String bankOrPlace = '',
+    int targetAmount = 0,
+    String icon = 'savings',
+    int initialDeposit = 0,
+    int? occurredAt,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError('Nama rekening tabungan tidak boleh kosong');
+    }
+    if (targetAmount < 0) {
+      throw ArgumentError('Target tabungan tidak boleh negatif');
+    }
+    if (initialDeposit < 0) {
+      throw ArgumentError('Saldo awal tabungan tidak boleh negatif');
+    }
+    final db = await _app.db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return db.transaction((txn) async {
+      final accId = await txn.insert('savings_accounts', {
+        'name': cleanName,
+        'bank_or_place': bankOrPlace.trim(),
+        'target_amount': targetAmount,
+        'icon': icon,
+        'created_at': now,
+        'updated_at': now,
+      });
+      if (initialDeposit > 0) {
+        await txn.insert('savings_entries', {
+          'account_id': accId,
+          'kind': SavingsEntryKind.deposit.dbValue,
+          'amount': initialDeposit,
+          'occurred_at': occurredAt ?? now,
+          'note': 'Saldo awal tabungan',
+          'created_at': now,
+        });
+      }
+      return accId;
+    });
+  }
+
+  Future<void> updateAccount(SavingsAccountModel acc) async {
+    final cleanName = acc.name.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError('Nama rekening tabungan tidak boleh kosong');
+    }
+    if (acc.targetAmount < 0) {
+      throw ArgumentError('Target tabungan tidak boleh negatif');
+    }
+    final db = await _app.db;
+    await db.update(
+      'savings_accounts',
+      {
+        'name': cleanName,
+        'bank_or_place': acc.bankOrPlace.trim(),
+        'target_amount': acc.targetAmount,
+        'icon': acc.icon,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [acc.id],
+    );
+  }
+
+  Future<void> deleteAccount(int id) async {
+    final db = await _app.db;
+    await db.delete('savings_accounts', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<List<SavingsEntryModel>> entriesOf(int accountId) async {
+    final db = await _app.db;
+    final rows = await db.query(
+      'savings_entries',
+      where: 'account_id = ?',
+      whereArgs: [accountId],
+      orderBy: 'occurred_at DESC, id DESC',
+    );
+    return rows.map(SavingsEntryModel.fromMap).toList();
+  }
+
+  Future<int> accountBalance(int accountId) async {
+    final db = await _app.db;
+    final rows = await db.rawQuery('''
+      SELECT COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount
+                               WHEN kind = 'withdraw' THEN -amount
+                               ELSE 0 END), 0) AS bal
+      FROM savings_entries
+      WHERE account_id = ?
+    ''', [accountId]);
+    return (rows.first['bal'] as num).toInt();
+  }
+
+  Future<int> addEntry({
+    required int accountId,
+    required SavingsEntryKind kind,
+    required int amount,
+    required int occurredAt,
+    String note = '',
+  }) async {
+    if (amount <= 0) {
+      throw ArgumentError('Nominal harus lebih dari nol');
+    }
+    if (kind == SavingsEntryKind.withdraw) {
+      final bal = await accountBalance(accountId);
+      if (amount > bal) {
+        throw StateError('Saldo tabungan tidak mencukupi untuk penarikan ini');
+      }
+    }
+    final db = await _app.db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return db.insert('savings_entries', {
+      'account_id': accountId,
+      'kind': kind.dbValue,
+      'amount': amount,
+      'occurred_at': occurredAt,
+      'note': note.trim(),
+      'created_at': now,
+    });
+  }
+
+  Future<void> deleteEntry(int entryId) async {
+    final db = await _app.db;
+    await db.delete('savings_entries', where: 'id = ?', whereArgs: [entryId]);
+  }
+}
+
+class RecurringExpenseRepository {
+  final AppDatabase _app;
+  RecurringExpenseRepository(this._app);
+
+  Future<List<RecurringExpenseModel>> all() async {
+    final db = await _app.db;
+    final rows = await db.rawQuery('''
+      SELECT r.*, c.name AS category_name, c.icon AS category_icon
+      FROM recurring_expenses r
+      LEFT JOIN categories c ON c.id = r.category_id
+      ORDER BY r.is_active DESC, r.due_day ASC, r.id ASC
+    ''');
+    return rows.map(RecurringExpenseModel.fromMap).toList();
+  }
+
+  Future<int> insert({
+    required String name,
+    required int amount,
+    required int categoryId,
+    required int dueDay,
+    required String method,
+    String note = '',
+  }) async {
+    final clean = name.trim();
+    if (clean.isEmpty) {
+      throw ArgumentError('Nama pengeluaran rutin tidak boleh kosong');
+    }
+    if (amount <= 0) throw ArgumentError('Nominal harus lebih dari nol');
+    if (dueDay < 1 || dueDay > 31) {
+      throw ArgumentError('Tanggal jatuh tempo harus antara 1 sampai 31');
+    }
+    final db = await _app.db;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return db.insert('recurring_expenses', {
+      'name': clean,
+      'amount': amount,
+      'category_id': categoryId,
+      'due_day': dueDay,
+      'method': method,
+      'note': note.trim(),
+      'is_active': 1,
+      'last_paid_month': '',
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
+
+  Future<void> update(RecurringExpenseModel item) async {
+    final clean = item.name.trim();
+    if (clean.isEmpty) {
+      throw ArgumentError('Nama pengeluaran rutin tidak boleh kosong');
+    }
+    if (item.amount <= 0) throw ArgumentError('Nominal harus lebih dari nol');
+    if (item.dueDay < 1 || item.dueDay > 31) {
+      throw ArgumentError('Tanggal jatuh tempo harus antara 1 sampai 31');
+    }
+    final db = await _app.db;
+    await db.update(
+      'recurring_expenses',
+      {
+        'name': clean,
+        'amount': item.amount,
+        'category_id': item.categoryId,
+        'due_day': item.dueDay,
+        'method': item.method,
+        'note': item.note.trim(),
+        'is_active': item.isActive ? 1 : 0,
+        'last_paid_month': item.lastPaidMonth,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [item.id],
+    );
+  }
+
+  Future<void> markPaidMonth(int id, String monthKey) async {
+    final db = await _app.db;
+    await db.update(
+      'recurring_expenses',
+      {
+        'last_paid_month': monthKey,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> delete(int id) async {
+    final db = await _app.db;
+    await db.delete('recurring_expenses', where: 'id = ?', whereArgs: [id]);
   }
 }

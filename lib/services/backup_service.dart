@@ -22,7 +22,7 @@ class BackupResult {
 }
 
 class BackupService {
-  static const int formatVersion = 1;
+  static const int formatVersion = 2;
   static const String appSignature = 'MoneyDaily';
 
   final AppDatabase _app;
@@ -34,6 +34,12 @@ class BackupService {
     final categories = await db.query('categories', orderBy: 'id ASC');
     final transactions = await db.query('transactions', orderBy: 'id ASC');
     final budgets = await db.query('budgets', orderBy: 'id ASC');
+    final savingsAccounts =
+        await db.query('savings_accounts', orderBy: 'id ASC');
+    final savingsEntries =
+        await db.query('savings_entries', orderBy: 'id ASC');
+    final recurringExpenses =
+        await db.query('recurring_expenses', orderBy: 'id ASC');
     final settings = await db.query('settings');
 
     // Jangan ikutkan PIN/biometrik ke file backup agar pengguna tidak terkunci
@@ -52,6 +58,9 @@ class BackupService {
       'categories': categories,
       'transactions': transactions,
       'budgets': budgets,
+      'savings_accounts': savingsAccounts,
+      'savings_entries': savingsEntries,
+      'recurring_expenses': recurringExpenses,
       'settings': filteredSettings,
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
@@ -91,11 +100,17 @@ class BackupService {
     final rawCategories = decoded['categories'];
     final rawTransactions = decoded['transactions'];
     final rawBudgets = decoded['budgets'] ?? const <dynamic>[];
+    final rawSavingsAccounts = decoded['savings_accounts'] ?? const <dynamic>[];
+    final rawSavingsEntries = decoded['savings_entries'] ?? const <dynamic>[];
+    final rawRecurring = decoded['recurring_expenses'] ?? const <dynamic>[];
     final rawSettings = decoded['settings'] ?? const <dynamic>[];
 
     if (rawCategories is! List ||
         rawTransactions is! List ||
         rawBudgets is! List ||
+        rawSavingsAccounts is! List ||
+        rawSavingsEntries is! List ||
+        rawRecurring is! List ||
         rawSettings is! List) {
       throw const FormatException('Struktur data di dalam backup rusak.');
     }
@@ -158,6 +173,9 @@ class BackupService {
         ],
       );
 
+      await txn.delete('recurring_expenses');
+      await txn.delete('savings_entries');
+      await txn.delete('savings_accounts');
       await txn.delete('budgets');
       await txn.delete('transactions');
       await txn.delete('categories');
@@ -207,6 +225,78 @@ class BackupService {
         budgetCount++;
       }
 
+      final savingsIds = <int>{};
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      for (final raw in rawSavingsAccounts) {
+        if (raw is! Map) continue;
+        final id = (raw['id'] as num?)?.toInt();
+        final name = (raw['name'] as String?)?.trim() ?? '';
+        if (id == null || name.isEmpty) continue;
+        await txn.insert('savings_accounts', {
+          'id': id,
+          'name': name,
+          'bank_or_place': (raw['bank_or_place'] as String?) ?? '',
+          'target_amount': ((raw['target_amount'] as num?) ?? 0).toInt(),
+          'icon': (raw['icon'] as String?) ?? 'savings',
+          'created_at': ((raw['created_at'] as num?) ?? nowMs).toInt(),
+          'updated_at': ((raw['updated_at'] as num?) ?? nowMs).toInt(),
+        });
+        savingsIds.add(id);
+      }
+
+      for (final raw in rawSavingsEntries) {
+        if (raw is! Map) continue;
+        final accId = (raw['account_id'] as num?)?.toInt();
+        final kind = raw['kind'] as String?;
+        final amount = (raw['amount'] as num?)?.toInt() ?? 0;
+        final occurredAt = (raw['occurred_at'] as num?)?.toInt();
+        if (accId == null ||
+            !savingsIds.contains(accId) ||
+            (kind != 'deposit' && kind != 'withdraw') ||
+            amount <= 0 ||
+            occurredAt == null) {
+          continue;
+        }
+        await txn.insert('savings_entries', {
+          if (raw['id'] != null) 'id': (raw['id'] as num).toInt(),
+          'account_id': accId,
+          'kind': kind,
+          'amount': amount,
+          'occurred_at': occurredAt,
+          'note': (raw['note'] as String?) ?? '',
+          'created_at': ((raw['created_at'] as num?) ?? nowMs).toInt(),
+        });
+      }
+
+      for (final raw in rawRecurring) {
+        if (raw is! Map) continue;
+        final name = (raw['name'] as String?)?.trim() ?? '';
+        final amount = (raw['amount'] as num?)?.toInt() ?? 0;
+        final catId = (raw['category_id'] as num?)?.toInt();
+        final dueDay = ((raw['due_day'] as num?) ?? 1).toInt();
+        if (name.isEmpty ||
+            amount <= 0 ||
+            catId == null ||
+            !categoryIds.contains(catId) ||
+            dueDay < 1 ||
+            dueDay > 31) {
+          continue;
+        }
+        await txn.insert('recurring_expenses', {
+          if (raw['id'] != null) 'id': (raw['id'] as num).toInt(),
+          'name': name,
+          'amount': amount,
+          'category_id': catId,
+          'due_day': dueDay,
+          'method': (raw['method'] as String?) ?? 'Transfer Bank',
+          'note': (raw['note'] as String?) ?? '',
+          'is_active': ((raw['is_active'] as num?) ?? 1).toInt(),
+          'last_paid_month': (raw['last_paid_month'] as String?) ?? '',
+          'created_at': ((raw['created_at'] as num?) ?? nowMs).toInt(),
+          'updated_at': ((raw['updated_at'] as num?) ?? nowMs).toInt(),
+        });
+      }
+
       for (final raw in rawSettings) {
         if (raw is! Map) continue;
         final key = raw['key'] as String?;
@@ -244,6 +334,9 @@ class BackupService {
   Future<void> resetAllData() async {
     final db = await _app.db;
     await db.transaction((txn) async {
+      await txn.delete('recurring_expenses');
+      await txn.delete('savings_entries');
+      await txn.delete('savings_accounts');
       await txn.delete('budgets');
       await txn.delete('transactions');
       await txn.delete('categories');

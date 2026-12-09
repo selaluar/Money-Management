@@ -5,6 +5,8 @@ import '../core/utils/wib_time.dart';
 import '../data/db/app_database.dart';
 import '../data/models/app_settings.dart';
 import '../data/models/category.dart';
+import '../data/models/recurring_expense.dart';
+import '../data/models/savings.dart';
 import '../data/models/transaction.dart';
 import '../data/repositories/repositories.dart';
 import '../services/backup_service.dart';
@@ -16,6 +18,8 @@ class AppState extends ChangeNotifier {
   final TransactionRepository txRepo;
   final CategoryRepository catRepo;
   final BudgetRepository budgetRepo;
+  final SavingsRepository savingsRepo;
+  final RecurringExpenseRepository recurringRepo;
   final SettingsRepository settingsRepo;
   final BackupService backupService;
   final SecurityService securityService;
@@ -24,6 +28,8 @@ class AppState extends ChangeNotifier {
       : txRepo = TransactionRepository(database),
         catRepo = CategoryRepository(database),
         budgetRepo = BudgetRepository(database),
+        savingsRepo = SavingsRepository(database),
+        recurringRepo = RecurringExpenseRepository(database),
         settingsRepo = SettingsRepository(database),
         backupService = BackupService(database),
         securityService = securityService ?? SecurityService();
@@ -47,6 +53,30 @@ class AppState extends ChangeNotifier {
 
   List<BudgetModel> _budgets = const [];
   List<BudgetModel> get budgets => _budgets;
+
+  List<SavingsAccountModel> _savingsAccounts = const [];
+  List<SavingsAccountModel> get savingsAccounts => _savingsAccounts;
+
+  /// Total saldo seluruh rekening tabungan (terpisah dari saldo utama).
+  int get totalSavingsBalance =>
+      _savingsAccounts.fold<int>(0, (sum, a) => sum + a.balance);
+
+  List<RecurringExpenseModel> _recurringExpenses = const [];
+  List<RecurringExpenseModel> get recurringExpenses => _recurringExpenses;
+
+  int get totalMonthlyRecurring => _recurringExpenses
+      .where((r) => r.isActive)
+      .fold<int>(0, (sum, r) => sum + r.amount);
+
+  int get paidMonthlyRecurring => _recurringExpenses
+      .where((r) => r.isActive && r.isPaidThisMonth)
+      .fold<int>(0, (sum, r) => sum + r.amount);
+
+  int get unpaidMonthlyRecurring =>
+      totalMonthlyRecurring - paidMonthlyRecurring;
+
+  int get unpaidRecurringCount =>
+      _recurringExpenses.where((r) => r.isActive && !r.isPaidThisMonth).length;
 
   // Ringkasan saldo & periode tetap (hari ini, bulan ini)
   int _lifetimeIncome = 0;
@@ -100,6 +130,8 @@ class AppState extends ChangeNotifier {
     _settings = AppSettings.fromMap(rawSettings);
     _categories = await catRepo.all();
     _budgets = await budgetRepo.all();
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _recurringExpenses = await recurringRepo.all();
     await _refreshAggregates();
     _dataVersion++;
     notifyListeners();
@@ -223,6 +255,8 @@ class AppState extends ChangeNotifier {
     final moved = await catRepo.delete(cat);
     _categories = await catRepo.all();
     _budgets = await budgetRepo.all();
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _recurringExpenses = await recurringRepo.all();
     await _refreshAggregates();
     _dataVersion++;
     notifyListeners();
@@ -265,6 +299,174 @@ class AppState extends ChangeNotifier {
     _budgets = await budgetRepo.all();
     _dataVersion++;
     notifyListeners();
+  }
+
+  // ---- Rekening Tabungan (terpisah dari saldo utama) ----
+
+  Future<int> addSavingsAccount({
+    required String name,
+    String bankOrPlace = '',
+    int targetAmount = 0,
+    String icon = 'savings',
+    int initialDeposit = 0,
+  }) async {
+    final id = await savingsRepo.insertAccount(
+      name: name,
+      bankOrPlace: bankOrPlace,
+      targetAmount: targetAmount,
+      icon: icon,
+      initialDeposit: initialDeposit,
+      occurredAt: WibTime.toEpoch(WibTime.now()),
+    );
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _dataVersion++;
+    notifyListeners();
+    return id;
+  }
+
+  Future<void> updateSavingsAccount(SavingsAccountModel acc) async {
+    await savingsRepo.updateAccount(acc);
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  Future<void> deleteSavingsAccount(int accountId) async {
+    await savingsRepo.deleteAccount(accountId);
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  Future<int> addSavingsEntry({
+    required int accountId,
+    required SavingsEntryKind kind,
+    required int amount,
+    required int occurredAt,
+    String note = '',
+  }) async {
+    final id = await savingsRepo.addEntry(
+      accountId: accountId,
+      kind: kind,
+      amount: amount,
+      occurredAt: occurredAt,
+      note: note,
+    );
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _dataVersion++;
+    notifyListeners();
+    return id;
+  }
+
+  Future<void> deleteSavingsEntry(int entryId) async {
+    await savingsRepo.deleteEntry(entryId);
+    _savingsAccounts = await savingsRepo.allAccounts();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  // ---- Pengeluaran Rutin Bulanan ----
+
+  Future<int> addRecurringExpense({
+    required String name,
+    required int amount,
+    required int categoryId,
+    required int dueDay,
+    required String method,
+    String note = '',
+  }) async {
+    final id = await recurringRepo.insert(
+      name: name,
+      amount: amount,
+      categoryId: categoryId,
+      dueDay: dueDay,
+      method: method,
+      note: note,
+    );
+    _recurringExpenses = await recurringRepo.all();
+    _dataVersion++;
+    notifyListeners();
+    return id;
+  }
+
+  Future<void> updateRecurringExpense(RecurringExpenseModel item) async {
+    await recurringRepo.update(item);
+    _recurringExpenses = await recurringRepo.all();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  Future<void> toggleRecurringActive(RecurringExpenseModel item, bool active) async {
+    await recurringRepo.update(item.copyWith(isActive: active));
+    _recurringExpenses = await recurringRepo.all();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  Future<void> deleteRecurringExpense(int id) async {
+    await recurringRepo.delete(id);
+    _recurringExpenses = await recurringRepo.all();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  /// Mencatat pembayaran pengeluaran rutin bulan ini sebagai transaksi pengeluaran
+  /// nyata dan menandainya lunas untuk bulan berjalan.
+  Future<void> payRecurringExpense(RecurringExpenseModel item) async {
+    final monthKey = RecurringExpenseModel.currentMonthKey();
+    if (item.isPaidForMonth(monthKey)) return;
+    final nowEpoch = WibTime.toEpoch(WibTime.now());
+    final noteText = item.note.isEmpty
+        ? 'Rutin bulanan: ${item.name}'
+        : 'Rutin bulanan: ${item.name} (${item.note})';
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await txRepo.insert(TransactionModel(
+      type: TxType.expense,
+      amount: item.amount,
+      categoryId: item.categoryId,
+      occurredAt: nowEpoch,
+      method: item.method,
+      note: noteText,
+      createdAt: nowMs,
+      updatedAt: nowMs,
+    ));
+    await recurringRepo.markPaidMonth(item.id!, monthKey);
+    _recurringExpenses = await recurringRepo.all();
+    await _refreshAggregates();
+    _dataVersion++;
+    notifyListeners();
+  }
+
+  /// Membayar sekaligus seluruh pengeluaran rutin aktif yang belum dibayar bulan ini.
+  Future<int> payAllUnpaidRecurring() async {
+    final pending = _recurringExpenses
+        .where((r) => r.isActive && !r.isPaidThisMonth)
+        .toList();
+    if (pending.isEmpty) return 0;
+    final monthKey = RecurringExpenseModel.currentMonthKey();
+    final nowEpoch = WibTime.toEpoch(WibTime.now());
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final item in pending) {
+      final noteText = item.note.isEmpty
+          ? 'Rutin bulanan: ${item.name}'
+          : 'Rutin bulanan: ${item.name} (${item.note})';
+      await txRepo.insert(TransactionModel(
+        type: TxType.expense,
+        amount: item.amount,
+        categoryId: item.categoryId,
+        occurredAt: nowEpoch,
+        method: item.method,
+        note: noteText,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      ));
+      await recurringRepo.markPaidMonth(item.id!, monthKey);
+    }
+    _recurringExpenses = await recurringRepo.all();
+    await _refreshAggregates();
+    _dataVersion++;
+    notifyListeners();
+    return pending.length;
   }
 
   // ---- Pengaturan Umum & Keamanan ----

@@ -16,6 +16,8 @@ import '../../state/app_state.dart';
 import '../calendar/calendar_screen.dart';
 import '../categories/category_management_screen.dart';
 import '../goals/goals_screen.dart';
+import '../recurring/recurring_expenses_screen.dart';
+import '../savings/savings_screen.dart';
 import '../security/pin_lock_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -430,6 +432,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 Divider(color: fc.line, indent: 56),
                 ListTile(
+                  leading: const Icon(Icons.savings_outlined),
+                  title: const Text('Rekening Tabungan'),
+                  subtitle: Text(
+                    '${app.savingsAccounts.length} rekening · ${Rupiah.format(app.totalSavingsBalance)}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SavingsScreen()),
+                  ),
+                ),
+                Divider(color: fc.line, indent: 56),
+                ListTile(
+                  leading: const Icon(Icons.event_repeat_rounded),
+                  title: const Text('Pengeluaran Rutin Bulanan'),
+                  subtitle: Text(
+                    app.recurringExpenses.isEmpty
+                        ? 'Tagihan tetap bulanan'
+                        : '${Rupiah.format(app.totalMonthlyRecurring)}/bulan · ${app.unpaidRecurringCount} belum dibayar',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                        builder: (_) => const RecurringExpensesScreen()),
+                  ),
+                ),
+                Divider(color: fc.line, indent: 56),
+                ListTile(
                   leading: const Icon(Icons.category_outlined),
                   title: const Text('Kelola Kategori'),
                   subtitle: Text('${app.categories.length} kategori tersimpan'),
@@ -576,7 +605,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: Gap.xl),
           Center(
             child: Text(
-              'MoneyDaily v1.0.0 · 100% Offline · Zona Waktu WIB',
+              'MoneyDaily v1.1.0 · 100% Offline · Zona Waktu WIB',
               style: TextStyle(fontSize: 12, color: fc.muted),
             ),
           ),
